@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>BART 气球模拟任务</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      max-width: 900px;
+      margin: 40px auto;
+      line-height: 1.6;
+    }
+    h1 {
+      text-align: center;
+    }
+    .btn {
+      padding: 8px 16px;
+      margin: 6px 4px;
+      cursor: pointer;
+    }
+    .hidden {
+      display: none;
+    }
+    #task, #end, #practiceEnd {
+      margin-top: 30px;
+      text-align: center;
+    }
+    #balloonArea {
+      margin: 20px auto;
+      width: 300px;
+      height: 300px;
+      border: 1px solid #ccc;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #balloon {
+      background: #ffcccc;
+      border-radius: 50%;
+      width: 60px;
+      height: 60px;
+      transition: width 0.15s ease-out, height 0.15s ease-out, background 0.15s;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: bold;
+    }
+    #infoPanel {
+      margin-top: 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>BART 气球模拟任务</h1>
+
+  <!-- 说明（开始界面） -->
+  <div id="instruction">
+    <p>在本任务中，你会依次看到多只气球。每只气球你可以点击“充气”让气球变大，每充气一次就会获得一定的潜在收益。</p>
+    <p>但是，每只气球都有一个隐藏的“爆炸点”（随机决定）。如果你继续给气球充气直到达到爆炸点，气球就会爆炸，本只气球的收益将全部清零。</p>
+    <p>在气球爆炸之前，你可以随时点击“收集”来停止充气，将当前这只气球的收益锁定并加入总收益，然后进入下一只气球。</p>
+    <p><strong>实验流程：</strong>你会先完成一小段 <strong>练习阶段</strong>（例如 3 只气球），熟悉任务规则；然后进入 <strong>正式阶段</strong>（例如 30 只气球）。练习阶段的收益不会计入正式得分，但会记录在数据中。</p>
+
+    <p>
+      请输入您的被试编号：
+      <input type="text" id="subjectId" placeholder="例如 S001">
+    </p>
+
+    <button class="btn" id="startBtn">开始练习</button>
+  </div>
+
+  <!-- 任务界面（练习 + 正式共用） -->
+  <div id="task" class="hidden">
+    <p id="trialInfo"></p>
+
+    <div id="balloonArea">
+      <div id="balloon">0</div>
+    </div>
+
+    <div id="infoPanel">
+      <p id="pumpInfo">本只气球当前充气次数：0</p>
+      <p id="earnInfo">若现在收集，可获得：0 点</p>
+      <p id="totalInfo">当前总收益：0 点</p>
+    </div>
+
+    <button class="btn" id="pumpBtn">充气</button>
+    <button class="btn" id="collectBtn">收集</button>
+    <button class="btn hidden" id="nextBalloonBtn">下一只气球</button>
+
+    <p id="feedback"></p>
+  </div>
+
+  <!-- 练习结束提示界面 -->
+  <div id="practiceEnd" class="hidden">
+    <h2>练习阶段结束</h2>
+    <p>你已经完成了所有练习气球。</p>
+    <p>接下来将进入 <strong>正式实验阶段</strong>，规则与刚才的练习完全相同，只是实验结果将正式用于分析。</p>
+    <p>如果你有任何不明白的地方，可以现在向实验员提问；如果已经理解了任务规则，请点击下面按钮开始正式实验。</p>
+    <button class="btn" id="startTaskBtn">开始正式实验</button>
+  </div>
+
+  <!-- 正式实验结束界面 -->
+  <div id="end" class="hidden">
+    <h2>实验结束</h2>
+    <p id="finalProfit"></p>
+    <button class="btn" id="downloadBtn">下载结果（CSV）</button>
+  </div>
+
+  <script>
+    /***** 配置参数：可以根据需要修改 *****/
+    const N_PRACTICE_BALLOONS = 3;   // 练习气球数量
+    const N_TASK_BALLOONS = 30;      // 正式气球数量
+    const MAX_PUMPS = 20;            // 每只气球的最大潜在充气次数（爆炸点在 1~MAX_PUMPS 内随机）
+    const REWARD_PER_PUMP = 10;      // 每次充气若收集获得的点数
+
+    /***** 状态变量 *****/
+    let subjectId = "";
+    let phase = "practice";          // "practice" 或 "task"
+    let currentBalloon = 0;          // 当前阶段中的气球编号（从 1 开始）
+    let pumpCount = 0;               // 当前气球已充气次数
+    let explosionPoint = 0;          // 当前气球的隐藏爆炸点
+    let totalEarnings = 0;           // 正式阶段总收益（练习结束时会清零）
+    let isExploded = false;          // 当前气球是否已爆炸
+
+    // 用于保存数据的数组
+    // 每个元素结构：{subjectId, phase, balloon, pumps, exploded, earning, totalEarnings}
+    let results = [];
+
+    /***** DOM 元素 *****/
+    const instructionDiv = document.getElementById("instruction");
+    const taskDiv = document.getElementById("task");
+    const practiceEndDiv = document.getElementById("practiceEnd");
+    const endDiv = document.getElementById("end");
+
+    const subjectIdInput = document.getElementById("subjectId");
+    const startBtn = document.getElementById("startBtn");
+    const startTaskBtn = document.getElementById("startTaskBtn");
+    const pumpBtn = document.getElementById("pumpBtn");
+    const collectBtn = document.getElementById("collectBtn");
+    const nextBalloonBtn = document.getElementById("nextBalloonBtn");
+    const downloadBtn = document.getElementById("downloadBtn");
+
+    const trialInfo = document.getElementById("trialInfo");
+    const balloonDiv = document.getElementById("balloon");
+    const pumpInfo = document.getElementById("pumpInfo");
+    const earnInfo = document.getElementById("earnInfo");
+    const totalInfo = document.getElementById("totalInfo");
+    const feedback = document.getElementById("feedback");
+    const finalProfit = document.getElementById("finalProfit");
+
+    /***** 事件绑定 *****/
+    startBtn.addEventListener("click", startPractice);
+    startTaskBtn.addEventListener("click", startTaskPhase);
+    pumpBtn.addEventListener("click", onPump);
+    collectBtn.addEventListener("click", onCollect);
+    nextBalloonBtn.addEventListener("click", onNextBalloon);
+    downloadBtn.addEventListener("click", downloadCSV);
+
+    /***** 工具函数 *****/
+    function getPhaseTotalBalloons() {
+      return phase === "practice" ? N_PRACTICE_BALLOONS : N_TASK_BALLOONS;
+    }
+
+    /***** 逻辑函数 *****/
+
+    // 开始练习阶段
+    function startPractice() {
+      subjectId = subjectIdInput.value.trim();
+      if (!subjectId) {
+        alert("请先输入被试编号。");
+        return;
+      }
+
+      phase = "practice";
+      currentBalloon = 0;
+      totalEarnings = 0;
+      results = []; // 如果希望练习数据也保留，可以注释掉这一行
+
+      instructionDiv.classList.add("hidden");
+      taskDiv.classList.remove("hidden");
+
+      startNewBalloon();
+    }
+
+    // 从练习阶段切换到正式阶段
+    function startTaskPhase() {
+      phase = "task";
+      currentBalloon = 0;
+      totalEarnings = 0;  // 正式阶段总收益从 0 开始
+
+      practiceEndDiv.classList.add("hidden");
+      taskDiv.classList.remove("hidden");
+
+      startNewBalloon();
+    }
+
+    // 开始当前阶段的一只新气球
+    function startNewBalloon() {
+      currentBalloon++;
+      pumpCount = 0;
+      isExploded = false;
+      // 随机生成爆炸点：1 ~ MAX_PUMPS 的整数
+      explosionPoint = Math.floor(Math.random() * MAX_PUMPS) + 1;
+
+      feedback.textContent = "";
+      nextBalloonBtn.classList.add("hidden");
+      pumpBtn.disabled = false;
+      collectBtn.disabled = false;
+
+      const phaseLabel = phase === "practice" ? "练习" : "正式";
+      const totalBalloons = getPhaseTotalBalloons();
+      trialInfo.textContent = `${phaseLabel}阶段：第 ${currentBalloon} / ${totalBalloons} 只气球`;
+
+      updateBalloonVisual();
+      updateInfoPanel();
+    }
+
+    function updateBalloonVisual() {
+      const baseSize = 60;
+      const sizeIncrement = 8;
+      const newSize = baseSize + pumpCount * sizeIncrement;
+      balloonDiv.style.width = newSize + "px";
+      balloonDiv.style.height = newSize + "px";
+      balloonDiv.style.background = isExploded ? "#cccccc" : "#ffcccc";
+      balloonDiv.textContent = isExploded ? "BOOM" : pumpCount;
+    }
+
+    function updateInfoPanel() {
+      pumpInfo.textContent = `本只气球当前充气次数：${pumpCount}`;
+      const potential = pumpCount * REWARD_PER_PUMP;
+      earnInfo.textContent = `若现在收集，可获得：${potential} 点`;
+      totalInfo.textContent = `当前总收益：${totalEarnings} 点`;
+    }
+
+    function onPump() {
+      if (isExploded) return;
+
+      pumpCount++;
+
+      if (pumpCount >= explosionPoint) {
+        // 爆炸
+        isExploded = true;
+        pumpBtn.disabled = true;
+        collectBtn.disabled = true;
+
+        const earning = 0; // 爆炸则本只气球收益为 0
+        totalEarnings += earning;
+
+        feedback.textContent = "气球爆炸了！本只气球没有获得任何点数。";
+        updateBalloonVisual();
+        updateInfoPanel();
+
+        // 记录数据
+        logTrialData(true, earning);
+
+        nextBalloonBtn.classList.remove("hidden");
+      } else {
+        updateBalloonVisual();
+        updateInfoPanel();
+      }
+    }
+
+    function onCollect() {
+      if (isExploded) return;
+
+      pumpBtn.disabled = true;
+      collectBtn.disabled = true;
+
+      const earning = pumpCount * REWARD_PER_PUMP;
+      totalEarnings += earning;
+
+      feedback.textContent = `你选择收集，获得 ${earning} 点。`;
+      updateBalloonVisual();
+      updateInfoPanel();
+
+      // 记录数据
+      logTrialData(false, earning);
+
+      nextBalloonBtn.classList.remove("hidden");
+    }
+
+    function onNextBalloon() {
+      const totalBalloons = getPhaseTotalBalloons();
+      if (currentBalloon < totalBalloons) {
+        startNewBalloon();
+      } else {
+        // 当前阶段结束
+        if (phase === "practice") {
+          // 转到练习结束提示界面
+          taskDiv.classList.add("hidden");
+          practiceEndDiv.classList.remove("hidden");
+        } else {
+          endExperiment();
+        }
+      }
+    }
+
+    function logTrialData(exploded, earning) {
+      results.push({
+        subjectId,
+        phase,
+        balloon: currentBalloon,
+        pumps: pumpCount,
+        exploded: exploded ? 1 : 0,
+        earning,
+        totalEarnings
+      });
+    }
+
+    function endExperiment() {
+      taskDiv.classList.add("hidden");
+      practiceEndDiv.classList.add("hidden");
+      endDiv.classList.remove("hidden");
+      finalProfit.textContent = `你的最终总收益为：${totalEarnings} 点。`;
+    }
+
+    function downloadCSV() {
+      const header = "subjectId,phase,balloon,pumps,exploded,earning,totalEarnings\n";
+      const lines = results.map(r =>
+        `${r.subjectId},${r.phase},${r.balloon},${r.pumps},${r.exploded},${r.earning},${r.totalEarnings}`
+      );
+      const csvContent = header + lines.join("\n");
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "BART_results.csv";
+      link.click();
+      URL.revokeObjectURL(url);
+    }
+  </script>
+</body>
+</html>
